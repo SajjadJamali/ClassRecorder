@@ -1,0 +1,9 @@
+*.keystore
+*.apk
+*.exe
+*.zip
+dist/
+build/
+tools/
+__pycache__/
+*.log
