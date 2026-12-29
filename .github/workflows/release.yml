@@ -1,0 +1,66 @@
+
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {required: true}
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '17'}
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - uses: gradle/actions/setup-gradle@v5
+        with: {gradle-version: '8.9'}
+      - name: Build APK
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY"
+          echo "$SIGNING_KEY" | base64 -d > sign.keystore
+          cd android
+          sed -i "s|/content/sign.keystore|$GITHUB_WORKSPACE/sign.keystore|" app/build.gradle
+          sed -i "s|buildPython 'py', '-3.11'|buildPython 'python3.11'|" app/build.gradle
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../ClassRecorder-${{ inputs.tag }}.apk"
+      - uses: actions/upload-artifact@v6
+        with: {name: apk, path: '*.apk'}
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - name: Poppler
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R oschwartz10612/poppler-windows -p '*.zip' -O poppler.zip
+          unzip -q poppler.zip -d poppler
+          cygpath -w "$(dirname "$(find "$PWD/poppler" -name pdftoppm.exe | head -1)")" >> "$GITHUB_PATH"
+      - name: Build exe
+        shell: bash
+        run: |
+          python windows/build.py
+          cp windows/dist/ClassRecorder.exe "ClassRecorder-${{ inputs.tag }}-windows.exe"
+      - uses: actions/upload-artifact@v6
+        with: {name: exe, path: '*.exe'}
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {merge-multiple: true}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || gh release create "$TAG" -R "$REPO" --title "ClassRecorder $TAG" --notes ""
+          gh release upload "$TAG" *.apk *.exe -R "$REPO" --clobber

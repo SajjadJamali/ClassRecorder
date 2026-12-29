@@ -19,6 +19,7 @@ import java.nio.file.Files;
 /** دانلود و ساخت ویدیو در پس‌زمینه */
 public class ConvertService extends Service {
     static volatile boolean running;
+    public static volatile boolean cancelled;  // کاربر «توقف» را زده است
     static volatile String stage = "";
     static volatile int percent = -1;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -35,13 +36,26 @@ public class ConvertService extends Service {
                 .setSmallIcon(ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done)
                 .setContentTitle(title).setContentText(text).setContentIntent(open)
                 .setOngoing(ongoing).setOnlyAlertOnce(true).setAutoCancel(!ongoing);
-        if (ongoing) b.setProgress(100, Math.max(0, percent), percent < 0);
+        if (ongoing) {
+            b.setProgress(100, Math.max(0, percent), percent < 0);
+            b.addAction(0, "توقف", PendingIntent.getService(this, 1,
+                    new Intent(this, ConvertService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE));
+        }
         return b.build();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "stop".equals(intent.getAction())) {
+            if (started) {
+                cancelled = true;
+                stage = "در حال توقف…";
+                FFmpegKit.cancel();
+            } else stopSelf();
+            return START_NOT_STICKY;
+        }
         if (started || intent == null) return START_NOT_STICKY;
         started = true;
+        cancelled = false;
         running = true;
         manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("work", "در حال ساخت", NotificationManager.IMPORTANCE_LOW));
@@ -54,6 +68,7 @@ public class ConvertService extends Service {
         handler.post(new Runnable() {
             @Override public void run() {
                 if (!running) return;
+                if (cancelled) FFmpegKit.cancel();
                 int p = progress();
                 if (p >= 0) { percent = p; stage = "در حال ساخت ویدیو…"; }
                 manager.notify(1, note("work", "کلاس‌بردار" + (percent >= 0 ? " " + percent + "٪" : ""), stage, true));
@@ -76,14 +91,16 @@ public class ConvertService extends Service {
                 percent = -1;
                 say("آماده‌سازی ویدیو…");
                 String mp4 = Python.getInstance().getModule("bridge").callAttr("run",
-                        z.getPath(), tmp.getPath(), "https://" + MainActivity.HOST, cookie, log.getPath(),
+                        z.getPath(), tmp.getPath(), "https://" + prefs.getString("host", MainActivity.HOST), cookie, log.getPath(),
                         prefs.getInt("mode", 0)).toString();
+                if (cancelled) throw new IOException();
                 say("ذخیره ویدیو…");
                 save(new File(mp4), n);
                 ok = true; message = "Movies/ClassRecorder/" + n + ".mp4";
             } catch (Throwable e) {
                 message = String.valueOf(e.getMessage());
             }
+            if (cancelled && !ok) message = "فرایند به درخواست شما متوقف شد.";
             delete(tmp);
             prefs.edit().putBoolean("busy", false).putBoolean("ok", ok).putString("message", message).commit();
             boolean done = ok;
@@ -91,7 +108,7 @@ public class ConvertService extends Service {
                 running = false;
                 if (lock.isHeld()) lock.release();
                 stopForeground(STOP_FOREGROUND_REMOVE);
-                manager.notify(2, note("done", done ? "ویدیو ساخته شد ✓" : "ساخت ویدیو ناموفق بود", n, false));
+                manager.notify(2, note("done", done ? "ویدیو ساخته شد ✓" : cancelled ? "فرایند متوقف شد" : "ساخت ویدیو ناموفق بود", n, false));
                 stopSelf();
             });
         }).start();
@@ -135,6 +152,7 @@ public class ConvertService extends Service {
         try (InputStream in = new BufferedInputStream(c.getInputStream()); OutputStream o = new FileOutputStream(out)) {
             byte[] buf = new byte[1 << 18];
             for (int k; (k = in.read(buf)) > 0; ) {
+                if (cancelled) throw new IOException("متوقف شد");
                 o.write(buf, 0, k); done += k;
                 if (done >> 20 != last) { last = done >> 20; say("دانلود: " + last + " مگابایت" + (total > 0 ? " (" + 100 * done / total + "٪)" : "")); }
             }

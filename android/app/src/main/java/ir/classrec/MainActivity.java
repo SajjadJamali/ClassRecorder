@@ -20,7 +20,7 @@ import java.nio.file.Files;
 public class MainActivity extends Activity {
     static final String PORTAL = "https://sess.shirazu.ac.ir/", HOST = "vc2.shirazu.ac.ir";
     static final int BLUE = 0xFF1746A2, INK = 0xFF10233F, MUTE = 0xFF5A6B80, BG = 0xFFE9F0F4, TEAL = 0xFF0B8F94;
-    static final String VERSION = "0.1";
+    static final String VERSION = "0.2";
     WebView web;
     SharedPreferences prefs;
     String name = "";
@@ -215,11 +215,13 @@ public class MainActivity extends Activity {
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         button(root, "ادامه ساخت ویدیو", true, () -> {
             Uri u = Uri.parse(String.valueOf(web.getUrl()));
-            if (!HOST.equals(u.getHost()) || u.getPathSegments().isEmpty()) {
+            String host = String.valueOf(u.getEncodedAuthority());
+            if (!"https".equals(u.getScheme()) || host.equals(Uri.parse(PORTAL).getHost()) || u.getPathSegments().isEmpty()) {
                 hint.setText("هنوز داخل کلاس نیستید. اول کلاس را باز کنید."); return;
             }
             String id = u.getPathSegments().get(0);
-            String url = "https://" + HOST + "/" + id + "/output/" + id + ".zip?download=zip";
+            prefs.edit().putString("host", host).apply();
+            String url = "https://" + host + "/" + id + "/output/" + id + ".zip?download=zip";
             String s = u.getQueryParameter("session");
             if (s != null) url += "&session=" + Uri.encode(s);
             start(null, url, String.valueOf(CookieManager.getInstance().getCookie(url)));
@@ -260,6 +262,7 @@ public class MainActivity extends Activity {
     }
 
     void start(Uri local, String url, String cookie) {
+        if (local != null) prefs.edit().remove("host").apply();
         web = null;
         ConvertService.running = true;
         ConvertService.stage = "آماده‌سازی…";
@@ -281,6 +284,13 @@ public class MainActivity extends Activity {
         card.addView(bar, new LinearLayout.LayoutParams(-1, dp(24)));
         TextView status = text(card, ConvertService.stage, 17, INK);
         text(card, "می‌توانید از برنامه خارج شوید. پایان کار با اعلان خبر داده می‌شود.", 13, MUTE);
+        button(card, "⏹ توقف", false, () -> new android.app.AlertDialog.Builder(this)
+                .setMessage("دانلود و ساخت ویدیو متوقف شود؟")
+                .setPositiveButton("بله، متوقف کن", (d, w) -> {
+                    if (ConvertService.running)
+                        startService(new Intent(this, ConvertService.class).setAction("stop"));
+                })
+                .setNegativeButton("ادامه بده", null).show());
         Handler handler = new Handler(Looper.getMainLooper());
         handler.post(new Runnable() {
             @Override public void run() {

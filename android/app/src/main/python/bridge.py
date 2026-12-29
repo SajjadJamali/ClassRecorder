@@ -29,6 +29,8 @@ def _pdf(args):
 
 def _run(cmd, *a, check=False, **k):
     tool, args, out, code = os.path.basename(cmd[0]), [str(x) for x in cmd[1:]], "", 0
+    if jclass("ir.classrec.ConvertService").cancelled:
+        raise RuntimeError("cancelled")
     print("RUN", tool, args, flush=True)
     if tool == "ffmpeg" and "-preset" in args:
         args[args.index("-preset") + 1] = MODE[0][1]

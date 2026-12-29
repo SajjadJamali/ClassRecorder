@@ -195,6 +195,8 @@ def fetch(job, cookie):
             job.update(state="downloading", done=0, total=int(r.headers.get("Content-Length") or 0), cookie=cookie)
             with open(job["zip"], "wb") as f:
                 while chunk:
+                    if job["cancel"]:
+                        raise RuntimeError("متوقف شد")
                     f.write(chunk)
                     job["done"] += len(chunk)
                     chunk = r.read(1 << 18)
@@ -210,7 +212,7 @@ def fetch(job, cookie):
 def class_id(link):
     u = urlparse(link)
     seg = [p for p in u.path.split("/") if p]
-    if u.netloc == urlparse(VC).netloc and seg and re.fullmatch(r"[\w-]{6,}", seg[0]):
+    if u.scheme == "https" and u.netloc != urlparse(PORTAL).netloc and seg and re.fullmatch(r"[\w-]{6,}", seg[0]):
         return seg[0]
 
 
@@ -219,9 +221,12 @@ def browse_and_fetch(job):
     job["state"] = "login"
     MAIN.load_url(PORTAL)
     while not job["link"]:
+        if job["cancel"]:
+            raise RuntimeError("متوقف شد")
         time.sleep(1)
     rid = class_id(job["link"])
-    job["url"] = f"{VC}/{rid}/output/{rid}.zip?download=zip"
+    job["host"] = "https://" + urlparse(job["link"]).netloc
+    job["url"] = f"{job['host']}/{rid}/output/{rid}.zip?download=zip"
     session = parse_qs(urlparse(job["link"]).query).get("session")
     if session:
         job["url"] += "&session=" + urllib.parse.quote(session[0])
@@ -238,7 +243,7 @@ def run_job(job):
             browse_and_fetch(job)
         convert(job, tmp)
     except Exception as e:
-        job.update(state="failed", error=str(e))
+        job.update(state="failed", error="فرایند به درخواست شما متوقف شد." if job["cancel"] else str(e))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -266,6 +271,14 @@ def convert(job, tmp):
             h, m, s = map(float, times[-1])
             job["percent"] = min(99, int((h * 3600 + m * 60 + s) / (float(length[1]) * 60) * 100))
         job["log"] = text[-3000:]
+        if running and job["cancel"]:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                p.kill()
+            p.wait()
+            PROCS.discard(p)
+            raise RuntimeError("متوقف شد")
         if not running:
             break
         time.sleep(1)
@@ -316,6 +329,7 @@ pre{direction:ltr;text-align:left;white-space:pre-wrap;font-size:12px;max-height
 <section id="s" hidden><h2 id="title"></h2><progress id="bar" max="100"></progress><p id="info" class="mute"></p>
 <button class="go" id="open" hidden>باز کردن پوشه ویدیو</button>
 <details id="more"><summary>جزئیات فنی</summary><pre id="log"></pre></details>
+<button class="go plain" id="stop" hidden onclick="if(confirm('دانلود و ساخت ویدیو متوقف شود؟'))post('/stop?id='+id)">⏹ توقف</button>
 <button class="go plain" id="again" hidden onclick="location.href='/'">ویدیوی دیگر</button></section>
 <p id="msg" class="err"></p></main>
 <script>
@@ -345,7 +359,7 @@ async function poll(){
  if(j.state=="ready")info=j.mp4;
  b.hidden=!busy;if(p==null)b.removeAttribute("value");else b.value=p;
  $("title").textContent=T[j.state];$("info").textContent=info;$("log").textContent=j.log;
- $("open").hidden=j.state!="ready";$("again").hidden=busy;
+ $("open").hidden=j.state!="ready";$("again").hidden=busy;$("stop").hidden=!busy;
  if(busy)setTimeout(poll,1000)}
 $("open").onclick=()=>post("/open?id="+id);
 if(id)show();
@@ -355,7 +369,7 @@ if(id)show();
 BUTTON = """if(!document.getElementById('crb')){const b=document.createElement('button');b.id='crb';
 b.textContent='ادامه ساخت ویدیو';
 b.style.cssText='position:fixed;bottom:16px;left:16px;z-index:2147483647;padding:14px 22px;font:bold 16px Tahoma;background:#1746a2;color:#fff;border:2px solid #fff;border-radius:12px;cursor:pointer';
-b.onclick=()=>{if(location.host!=='%s'){alert('اول وارد کلاس مورد نظر شوید (روی «لینک ورود» بزنید)، بعد این دکمه را بزنید.');return}
+b.onclick=()=>{if(location.host==='sess.shirazu.ac.ir'){alert('اول وارد کلاس مورد نظر شوید (روی «لینک ورود» بزنید)، بعد این دکمه را بزنید.');return}
 location.href='%s&u='+encodeURIComponent(location.href)};document.documentElement.appendChild(b)}"""
 
 
@@ -364,7 +378,7 @@ def on_loaded():
     if url.startswith("http") and not url.startswith(APP):
         for jid, job in JOBS.items():
             if job["state"] == "login":
-                MAIN.evaluate_js(BUTTON % (urlparse(VC).netloc, f"{APP}/?id={jid}"))
+                MAIN.evaluate_js(BUTTON % f"{APP}/?id={jid}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -404,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"path": ask_path(d["kind"])})
         if path == "/open" and self.job() and os.name == "nt":
             os.startfile(self.job()["out"])
+        if path == "/stop" and self.job():
+            self.job()["cancel"] = True
         if path != "/start":
             return self.send({})
         try:
