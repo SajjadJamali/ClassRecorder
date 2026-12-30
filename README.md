@@ -1,6 +1,6 @@
 <div dir="rtl">
 
-# 🎓 کلاس‌بردار (ClassRecorder) — نسخه 0.1
+# 🎓 کلاس‌بردار (ClassRecorder)
 
 ضبط کلاس‌های **Adobe Connect دانشگاه شیراز** را به فایل **MP4** تبدیل کنید.
 
